@@ -1,6 +1,13 @@
 name: Refresh Budpostach Prom XML
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - build_feed.py
+      - product_mapping_data.gz.b64
+      - .github/workflows/refresh-feed.yml
   schedule:
     - cron: "17 */4 * * *"
   workflow_dispatch:
