@@ -115,7 +115,7 @@ def main():
             "portal_id": portal_id, "category": category_name,
             "price": sale_price, "stock": stock,
             "image": PHOTO_BASE + str(image_code).strip() + ".jpg",
-            "description": str(product.get("u") or "").strip()
+            "description": ""
         }
         # Deduplicate repeated supplier rows with the same product ID.
         by_id[product_id] = item
