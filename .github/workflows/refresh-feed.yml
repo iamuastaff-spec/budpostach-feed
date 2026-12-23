@@ -1,4 +1,4 @@
-name: Refresh Budpostach Prom feed
+name: Refresh Budpostach Prom XML
 
 on:
   schedule:
@@ -16,24 +16,24 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out repository
+      - name: Check out feed repository
         uses: actions/checkout@v4
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Build XML from latest Budpostach catalog
+      - name: Generate XML using the latest Budpostach catalog
         env:
           BUDPOSTACH_CATALOG_URL: ${{ secrets.BUDPOSTACH_CATALOG_URL }}
         run: python build_feed.py
-      - name: Commit updated feed
+      - name: Publish the updated XML to the Pages folder
         run: |
-          if git diff --quiet -- public/budpostach.xml; then
-            echo "Feed unchanged."
+          if git diff --quiet -- docs/budpostach.xml; then
+            echo "Feed is unchanged."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add public/budpostach.xml
+          git add docs/budpostach.xml
           git commit -m "Refresh Budpostach XML feed"
           git push
