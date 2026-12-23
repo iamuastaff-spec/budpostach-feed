@@ -1,135 +1,194 @@
 #!/usr/bin/env python3
-"""Build a Prom-compatible XML feed from the authenticated Budpostach catalog API.
-
-Required environment variable:
-  BUDPOSTACH_CATALOG_URL - full authenticated catalog URL, stored in GitHub Actions secrets.
-"""
-from __future__ import annotations
-import json
-import os
-import sys
-import urllib.request
-import xml.etree.ElementTree as ET
+"""Build Prom Price.ua XML from the live Budpostach catalog."""
+import base64, gzip, json, os, sys, tempfile, xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.request import Request, urlopen
 
-OUT = Path("public/budpostach.xml")
+ROOT = Path(__file__).resolve().parent
+MAPPING_FILE = ROOT / "product_mapping_data.gz.b64"
+OUTPUT = ROOT / "docs" / "budpostach.xml"
+PHOTO_BASE = "https://budpostach.osadchyvitalia.workers.dev/e/"
+SUPPLIER_URL = "https://budpostach.osadchyvitalia.workers.dev/"
 CATALOG_URL = os.environ.get("BUDPOSTACH_CATALOG_URL", "").strip()
 
-def fail(message: str) -> None:
-    print(f"ERROR: {message}", file=sys.stderr)
+def fail(message):
+    print("ERROR: " + message, file=sys.stderr)
     raise SystemExit(1)
 
-def text(value) -> str:
-    if value is None:
-        return ""
-    return str(value).strip()
+def add(parent, tag, value):
+    el = ET.SubElement(parent, tag)
+    el.text = "" if value is None else str(value)
+    return el
 
-def get_lubny_index(cities) -> int:
-    for i, city in enumerate(cities or []):
-        if "лубн" in text(city).lower():
-            return i
-    fail("Lubny city index not found in catalog response.")
-
-def main() -> None:
-    if not CATALOG_URL.startswith("https://"):
-        fail("Set BUDPOSTACH_CATALOG_URL as an HTTPS GitHub Actions secret.")
-    request = urllib.request.Request(
-        CATALOG_URL,
-        headers={"User-Agent": "Prospera-Budpostach-Feed/1.0", "Accept": "application/json"},
-    )
+def load_mapping():
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        compressed = base64.b64decode(MAPPING_FILE.read_text(encoding="ascii").strip(), validate=True)
+        mapping = json.loads(gzip.decompress(compressed).decode("utf-8"))
+    except Exception:
+        fail("The reviewed category mapping file is invalid.")
+    categories = mapping.get("categories", {})
+    products = {}
+    for row in mapping.get("products", []):
+        if len(row) >= 3:
+            products[str(row[0]).strip()] = (str(row[1]), float(row[2]))
+    if not products or not categories:
+        fail("The reviewed product/category mapping is empty.")
+    return mapping, categories, products
+
+def load_catalog():
+    if not CATALOG_URL.startswith("https://"):
+        fail("Add the HTTPS catalog request as repository secret BUDPOSTACH_CATALOG_URL.")
+    request = Request(CATALOG_URL, headers={
+        "User-Agent": "Prospera-Budpostach-Feed/1.0",
+        "Accept": "application/json"
+    })
+    try:
+        with urlopen(request, timeout=60) as response:
             payload = json.loads(response.read().decode("utf-8-sig"))
-    except Exception as exc:
-        fail(f"Could not download catalog: {exc}")
+    except Exception:
+        # Never print the request URL: it contains the supplier access key.
+        fail("Could not retrieve the Budpostach catalog. Check the secret/API access; the prior feed was kept.")
+    if not isinstance(payload, dict) or payload.get("ok") is False or not isinstance(payload.get("cat"), dict):
+        fail("Budpostach did not return a successful catalog; the prior feed was kept.")
+    return payload["cat"]
 
-    if payload.get("ok") is False:
-        fail("Budpostach API returned ok=false; existing published feed was not changed.")
-    data = payload.get("cat", {})
-    cities = data.get("RG") or []
-    products = data.get("D") or []
-    lubny = get_lubny_index(cities)
+def main():
+    mapping, category_names, sku_map = load_mapping()
+    catalog = load_catalog()
+    cities = catalog.get("RG") or []
+    city_index = next((i for i, city in enumerate(cities)
+                       if str(city).strip().casefold() == "лубни"), None)
+    if city_index is None:
+        fail("Lubny stock region was not found; the prior feed was kept.")
+    products = catalog.get("D") or []
+    if not isinstance(products, list) or not products:
+        fail("Budpostach product catalog is empty; the prior feed was kept.")
 
-    shop = ET.Element("shop")
-    ET.SubElement(shop, "name").text = "Prospera — Budpostach"
-    ET.SubElement(shop, "company").text = "Prospera"
-    ET.SubElement(shop, "url").text = "https://budpostach.osadchyvitalia.workers.dev/"
-    currencies = ET.SubElement(shop, "currencies")
-    ET.SubElement(currencies, "currency", {"id": "UAH", "rate": "1"})
-    categories_el = ET.SubElement(shop, "categories")
-    offers_el = ET.SubElement(shop, "offers")
-    categories: dict[str, str] = {}
-    included = 0
-
-    for p in products:
+    target_markup = float(mapping.get("target_net_markup_pct", 46))
+    by_id = {}
+    skipped = {"no_lubny_stock": 0, "unmapped_category": 0,
+               "no_photo": 0, "invalid_price_or_id": 0}
+    for product in products:
+        sku = str(product.get("a") or "").strip()
+        if not sku:
+            continue
         stock = 0
-        for pair in (p.get("r") or []):
+        stock_data = product.get("r") or []
+        for idx in range(0, len(stock_data) - 1, 2):
             try:
-                if int(pair[0]) == lubny:
-                    stock = int(float(pair[1]))
+                if int(stock_data[idx]) == city_index:
+                    stock = int(float(stock_data[idx + 1]))
                     break
-            except (ValueError, TypeError, IndexError):
+            except (TypeError, ValueError, IndexError):
                 continue
         if stock <= 0:
+            skipped["no_lubny_stock"] += 1
             continue
-
-        name = text(p.get("n"))
-        sku = text(p.get("a"))
-        price_raw = p.get("c")
-        photo_code = text(p.get("m"))
-        cat_id = text(p.get("prom_category_id") or p.get("portal_category_id"))
-        category_name = text(p.get("prom_category_name") or p.get("category_name") or p.get("y") or p.get("t"))
-        if not name or not sku or not photo_code or not cat_id or not price_raw:
+        if sku not in sku_map:
+            skipped["unmapped_category"] += 1
             continue
-        try:
-            cost = float(str(price_raw).replace(",", "."))
-        except ValueError:
-            continue
-        if cost <= 0:
+        image_code = product.get("m")
+        if image_code in (None, "", 0, "0"):
+            skipped["no_photo"] += 1
             continue
         try:
-            commission = float(p.get("commission_percent", 0) or 0)
-        except (ValueError, TypeError):
-            commission = 0.0
-        # Target net markup: sale price less supplier cost and Prom commission
-        # equals 46% of supplier cost.
-        sale_price = round(cost * 1.46 / (1.0 - commission / 100.0), 2) if commission < 100 else 0
-        if sale_price <= 0:
+            product_id = int(product.get("i"))
+            purchase = float(str(product.get("c")).replace(",", "."))
+            portal_id, commission = sku_map[sku]
+        except (TypeError, ValueError):
+            skipped["invalid_price_or_id"] += 1
             continue
+        if product_id <= 0 or purchase <= 0 or not (0 <= commission < 100):
+            skipped["invalid_price_or_id"] += 1
+            continue
+        category_name = str(category_names.get(portal_id) or "").strip()
+        name = str(product.get("n") or "").strip()
+        if not category_name or not name:
+            skipped["unmapped_category"] += 1
+            continue
+        # The target +46% is calculated after Prom's single commission.
+        sale_price = round(purchase * (1 + target_markup / 100) / (1 - commission / 100), 2)
+        item = {
+            "id": product_id, "sku": sku, "name": name,
+            "brand": str(product.get("b") or "").strip(),
+            "portal_id": portal_id, "category": category_name,
+            "price": sale_price, "stock": stock,
+            "image": PHOTO_BASE + str(image_code).strip() + ".jpg",
+            "description": str(product.get("u") or "").strip()
+        }
+        # Deduplicate repeated supplier rows with the same product ID.
+        by_id[product_id] = item
 
-        categories.setdefault(cat_id, category_name or f"Категорія {cat_id}")
-        offer = ET.SubElement(offers_el, "offer", {
-            "id": f"BP-{sku}",
-            "available": "true",
+    if not by_id:
+        fail("No eligible products with Lubny stock, a photo and a reviewed Prom category; prior feed was kept.")
+
+    shop = ET.Element("shop")
+    add(shop, "name", "Будпостач — окремий фід Лубни")
+    add(shop, "company", "Prospera")
+    add(shop, "url", SUPPLIER_URL)
+
+    catalog_el = ET.SubElement(shop, "catalog")
+    categories_el = ET.SubElement(catalog_el, "categories")
+    category_ids = sorted({item["portal_id"] for item in by_id.values()})
+    for portal_id in category_ids:
+        category = ET.SubElement(categories_el, "category", {
+            "id": "bp-" + portal_id, "portal_id": portal_id
         })
-        ET.SubElement(offer, "url").text = f"https://budpostach.osadchyvitalia.workers.dev/"
-        ET.SubElement(offer, "price").text = f"{sale_price:.2f}"
-        ET.SubElement(offer, "currencyId").text = "UAH"
-        ET.SubElement(offer, "categoryId").text = cat_id
-        ET.SubElement(offer, "picture").text = f"https://budpostach.osadchyvitalia.workers.dev/e/{photo_code}.jpg"
-        ET.SubElement(offer, "name").text = name
-        if text(p.get("b")):
-            ET.SubElement(offer, "vendor").text = text(p.get("b"))
-        ET.SubElement(offer, "vendorCode").text = sku
-        ET.SubElement(offer, "description").text = text(p.get("u")) or name
-        ET.SubElement(offer, "quantity_in_stock").text = str(stock)
-        included += 1
+        category.text = category_names[portal_id]
 
-    for cid, cname in sorted(categories.items()):
-        ET.SubElement(categories_el, "category", {"id": cid}).text = cname
+    items = ET.SubElement(shop, "items")
+    for product_id, item_data in sorted(by_id.items()):
+        item = ET.SubElement(items, "item", {
+            "id": "BP-" + str(product_id), "selling_type": "r"
+        })
+        add(item, "name", item_data["name"])
+        add(item, "name_ua", item_data["name"])
+        add(item, "categoryId", "bp-" + item_data["portal_id"])
+        add(item, "portal_category_id", item_data["portal_id"])
+        add(item, "price", f'{item_data["price"]:.2f}')
+        add(item, "priceuah", f'{item_data["price"]:.2f}')
+        add(item, "currencyId", "UAH")
+        add(item, "image", item_data["image"])
+        add(item, "vendorCode", item_data["sku"])
+        if item_data["brand"]:
+            add(item, "vendor", item_data["brand"])
+        description = item_data["description"] or (
+            item_data["name"] + (". Виробник: " + item_data["brand"] + "." if item_data["brand"] else ".")
+        )
+        add(item, "description", description)
+        add(item, "description_ua", description)
+        add(item, "quantity_in_stock", item_data["stock"])
+        add(item, "available", "true")
+        regions = ET.SubElement(item, "regions")
+        add(regions, "region", "Лубни")
 
-    if not included:
-        fail("No eligible Lubny products found; existing published feed was not changed.")
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(prefix="budpostach-", suffix=".xml", dir=str(OUTPUT.parent))
+    os.close(fd)
+    temp = Path(temp_name)
+    try:
+        tree = ET.ElementTree(shop)
+        ET.indent(tree, space="  ")
+        tree.write(temp, encoding="utf-8", xml_declaration=True)
+        root = ET.parse(temp).getroot()
+        if root.tag != "shop" or root.find("./catalog/categories") is None or root.find("./items") is None:
+            fail("Generated XML did not pass structural validation; prior feed was kept.")
+        if len(root.findall("./items/item")) != len(by_id):
+            fail("Generated XML item count did not validate; prior feed was kept.")
+        temp.replace(OUTPUT)
+    finally:
+        if temp.exists():
+            temp.unlink()
 
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    tree = ET.ElementTree(shop)
-    ET.indent(tree, space="  ")
-    tmp = OUT.with_suffix(".xml.tmp")
-    tree.write(tmp, encoding="utf-8", xml_declaration=True)
-    ET.parse(tmp)  # validate before replacing current public feed
-    tmp.replace(OUT)
-    print(f"Published feed built: {included} products; {len(categories)} categories; {datetime.now(timezone.utc).isoformat()}")
+    print(json.dumps({
+        "products": len(by_id),
+        "categories": len(category_ids),
+        "skipped": skipped,
+        "markup_after_prom_commission_pct": target_markup,
+        "updated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "output": str(OUTPUT)
+    }, ensure_ascii=False))
 
 if __name__ == "__main__":
     main()
