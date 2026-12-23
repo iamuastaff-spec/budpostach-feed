@@ -1,26 +1,32 @@
 # Budpostach → Prom.ua XML feed
 
-A separate, automatically refreshed Prom XML feed for products with positive stock in **Лубни**.
+Окремий XML-фід для Prospera. Він формується з актуального каталогу Budpostach і не змінює інші джерела чи товари магазину.
 
 ## One-time setup
 
-1. In **Settings → Secrets and variables → Actions**, create a repository secret:
+1. У **Settings → Secrets and variables → Actions** створи Repository secret:
    - Name: `BUDPOSTACH_CATALOG_URL`
-   - Value: the full HTTPS catalog request URL copied from Budpostach browser Network activity. It includes the supplier access key. Keep it private; do not commit it or send it in chat.
-2. In **Settings → Pages**, choose **Deploy from a branch**, branch `main`, folder `/docs`, then save.
-3. In **Actions → Refresh Budpostach Prom XML**, choose **Run workflow** for the first build.
+   - Value: повна HTTPS-адреса запиту каталогу Budpostach із ключем доступу. Не публікуй її, не надсилай у чат і не додавай до файлів репозиторію.
+2. У **Settings → Pages** вибери **Deploy from a branch**, branch `main`, folder `/docs`, потім натисни Save.
+3. Після додавання secret відкрий **Actions → Refresh Budpostach Prom XML → Run workflow** для першої генерації.
+4. Дочекайся успішного завершення workflow і публікації GitHub Pages.
 
-The stable feed URL will be:
+Постійна адреса фіда після першої успішної публікації:
 
 `https://iamuastaff-spec.github.io/budpostach-feed/budpostach.xml`
 
 ## Feed rules
 
-- Includes only products whose Lubny stock is greater than zero.
-- Products with no photo code or no approved Prom category mapping are omitted.
-- Uses the reviewed product-to-Prom-category and single-commission mapping in `product_mapping_data.gz.b64`.
-- Recalculates price from the current supplier cost, with a 46% net markup after Prom's single commission.
-- Preserves the previous XML if the API request fails or the result has no eligible products.
-- GitHub Actions refreshes every four hours (UTC); scheduled starts can be delayed by GitHub load.
+- У фід потрапляють тільки товари з позитивним залишком саме в Лубнах.
+- Відсікаються товари без фото, без затвердженої категорії Prom або з некоректною ціною/ID.
+- Категорія та комісія Prom беруться з перевіреної таблиці зіставлення SKU.
+- Ціна рахується з поточної закупівельної ціни постачальника так, щоб цільова чиста націнка становила 46% після комісії Prom: `sale_price = purchase_cost × 1.46 ÷ (1 − commission_pct/100)`.
+- Якщо в постачальника немає опису, генерується тільки короткий опис із відомих полів назви та виробника; властивості товару не вигадуються.
+- Якщо запит до API не вдався, каталог порожній або не залишилося придатних позицій, попередній опублікований XML не перезаписується.
+- Генератор оновлює XML кожні 4 години за розкладом GitHub Actions (UTC). Запуски за розкладом можуть трохи затримуватися навантаженням GitHub.
 
-The feed is separate from the existing Prospera catalog. During Prom import, do not select an option that hides or deletes items absent from this feed.
+## Prom.ua import safety
+
+Це окремий фід. Під час першого імпорту в Prom не вибирай дію, яка приховує або видаляє товари, відсутні у файлі. Для товарів поза цим фідом залишай статус **«Залишити без змін»**.
+
+У Prom швидке оновлення за URL раз на 4 години стосується ключових полів (ціна, наявність, кількість та пов'язані поля); інші відмічені поля й створення нових товарів обробляються орієнтовно раз на добу.
