@@ -177,10 +177,16 @@ def main() -> None:
             skipped["unmapped_category"] += 1
             continue
 
-        photo_code = clean_text(product.get("m"))
-        if not photo_code or photo_code == "0":
+        try:
+            photo_code_id = int(product.get("m"))
+        except (TypeError, ValueError):
             skipped["no_photo_code"] += 1
             continue
+        # Budpostach uses 0 and -1 as missing-photo sentinels, not real image IDs.
+        if photo_code_id <= 0:
+            skipped["no_photo_code"] += 1
+            continue
+        photo_code = str(photo_code_id)
 
         try:
             product_id = int(product.get("i"))
