@@ -1,0 +1,29 @@
+name: Audit Budpostach catalog schema
+
+on:
+  push:
+    branches:
+      - audit/catalog-schema-20261224
+    paths:
+      - audit_catalog_schema.py
+      - .github/workflows/audit-catalog-schema.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out audit branch
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Inspect catalog schema without exposing the secret URL
+        env:
+          BUDPOSTACH_CATALOG_URL: ${{ secrets.BUDPOSTACH_CATALOG_URL }}
+        run: python audit_catalog_schema.py
