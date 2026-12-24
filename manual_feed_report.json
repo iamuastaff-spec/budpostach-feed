@@ -8,22 +8,21 @@
     "csv_rows": 2639,
     "json_rows": 48
   },
-  "final_products": 1072,
+  "final_products": 844,
   "categories": 29,
   "counts": {
-    "base_fallback": 234,
-    "base_updated": 817,
+    "stale_stock_excluded": 265,
+    "base_updated": 777,
     "new_added": 221,
     "current_price_updated": 480,
-    "regular_fallback": 184,
-    "below5": 411,
-    "unmapped": 146,
+    "regular_fallback": 509,
+    "below5": 380,
+    "unmapped": 140,
+    "stale_price_excluded": 0,
     "no_price": 0,
     "no_image": 182
   },
-  "unmapped_portal_categories": {
-    "151406": 6
-  },
+  "unmapped_portal_categories": {},
   "validation": {
     "xml_parses": true,
     "unique_ids": true,
