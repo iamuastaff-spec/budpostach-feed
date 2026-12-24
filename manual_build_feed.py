@@ -25,7 +25,7 @@ CATS={
 "930005":("Тази та відра","9000003"),"930006":("Зберігання та догляд за одягом","9000003")}
 PORTAL={
 "1506":"910014","1708":"910010","40303":"920002","40305":"920002","40501":"920003","40502":"920002","40505":"920005","40602":"920004","40603":"920004",
-"121250":"930002","150204":"910010","151401":"930001","151403":"930003","151405":"930002","151407":"930005","151409":"930003","151413":"930005","151415":"930004","151418":"930001","151419":"930001","151420":"930002","151602":"930006","151605":"930006","151607":"930006",
+"121250":"930002","150204":"910010","151401":"930001","151403":"930003","151405":"930002","151406":"930003","151407":"930005","151409":"930003","151413":"930005","151415":"930004","151418":"930001","151419":"930001","151420":"930002","151602":"930006","151605":"930006","151607":"930006",
 "152102":"910009","152103":"910008","152108":"910009","152201":"910007","152202":"910007","152206":"910012","152207":"910005","152208":"910003","152221":"910011","152301":"910012","152302":"910014","152904":"910005","154007":"930004","154008":"930004","154010":"930004","154103":"930006","172805":"910015","4050705":"920006","6300406":"910003","15020801":"910003","15021102":"910004","15230302":"910013","15230304":"910001","15230305":"910003","15230307":"910002",
 "15230316":"910002","15230319":"910003","15230403":"910005","15230406":"910005","15230410":"910004","15230412":"910004","15230413":"910005","15230414":"910006","15230415":"910005","15230416":"910005","15230420":"910005","15230422":"910005","15230423":"910005","15230455":"910005"}
 PATHS={
@@ -167,7 +167,7 @@ def main():
         if portal not in PORTAL: unmapped[portal]=unmapped.get(portal,0)+1
         base_by[code]=item
 
-    final={}; counts={"base_fallback":0,"base_updated":0,"new_added":0,"current_price_updated":0,"regular_fallback":0,"below5":0,"unmapped":0,"no_price":0,"no_image":0}
+    final={}; counts={"stale_stock_excluded":0,"base_updated":0,"new_added":0,"current_price_updated":0,"regular_fallback":0,"below5":0,"unmapped":0,"stale_price_excluded":0,"no_price":0,"no_image":0}
     for code in sorted(set(base_by)|set(scraped),key=int):
         src=base_by.get(code); rec=scraped.get(code)
         if src is not None:
@@ -175,25 +175,22 @@ def main():
             cat=PORTAL.get(portal)
         else: cat=path_cat(rec.get("path","")) if rec else None
         if not cat: counts["unmapped"]+=1; continue
-        if rec and rec.get("stock") is not None:
-            stock=rec["stock"]; transit=rec.get("transit") or Decimal(0)
-            if stock+transit<5: counts["below5"]+=1; continue
-        elif src is not None:
-            stock=dec(src.findtext("quantity_in_stock")) or Decimal(0); transit=Decimal(0)
-            if stock<5: counts["below5"]+=1; continue
-            counts["base_fallback"]+=1
-        else:
-            counts["below5"]+=1; continue
+        # Only use inventory confirmed in a current manual scrape. Never fall back to stale XML stock.
+        if not rec or rec.get("stock") is None:
+            counts["stale_stock_excluded"]+=1; continue
+        stock=rec["stock"]; transit=rec.get("transit") or Decimal(0)
+        if stock+transit<5: counts["below5"]+=1; continue
 
         if src is not None:
             item=ET.fromstring(ET.tostring(src,encoding="unicode"))
-            name=rec.get("name") if rec and rec.get("name") else clean(item.findtext("name"))
-            baseprice=dec(item.findtext("priceuah"))
-            price=rec.get("cur") if rec and rec.get("cur") is not None else baseprice
-            oldprice=rec.get("old") if rec else None
-            if rec and rec.get("cur") is not None: counts["current_price_updated"]+=1
-            if rec and rec.get("name"): counts["base_updated"]+=1
-            image=rec.get("image") if rec and rec.get("image") else item.findtext("image")
+            name=rec.get("name") if rec.get("name") else clean(item.findtext("name"))
+            price=rec.get("cur") if rec.get("cur") is not None else rec.get("reg")
+            oldprice=rec.get("old")
+            if rec.get("cur") is not None: counts["current_price_updated"]+=1
+            elif rec.get("reg") is not None: counts["regular_fallback"]+=1
+            else: counts["stale_price_excluded"]+=1; continue
+            if rec.get("name"): counts["base_updated"]+=1
+            image=rec.get("image") if rec.get("image") else item.findtext("image")
             desc=clean(item.findtext("description")) or name+"."
         else:
             name=clean(rec.get("name")); price=rec.get("cur"); oldprice=rec.get("old")
