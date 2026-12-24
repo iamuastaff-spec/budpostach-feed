@@ -1,0 +1,34 @@
+{
+  "status": "MANUAL_SNAPSHOT_DRAFT",
+  "base_products": 1299,
+  "unique_scraped_codes": 1619,
+  "parse_stats": {
+    "files": 15,
+    "lines": 3074,
+    "csv_rows": 2639,
+    "json_rows": 48
+  },
+  "final_products": 1072,
+  "categories": 29,
+  "counts": {
+    "base_fallback": 234,
+    "base_updated": 817,
+    "new_added": 221,
+    "current_price_updated": 480,
+    "regular_fallback": 184,
+    "below5": 411,
+    "unmapped": 146,
+    "no_price": 0,
+    "no_image": 182
+  },
+  "unmapped_portal_categories": {
+    "151406": 6
+  },
+  "validation": {
+    "xml_parses": true,
+    "unique_ids": true,
+    "missing_category_refs": 0,
+    "missing_required_fields": 0
+  },
+  "note": "One-time manually assembled snapshot. No API auto-refresh. Products without a captured current row may retain previous XML quantity/price when prior quantity was at least 5; inspect report before Prom import."
+}
