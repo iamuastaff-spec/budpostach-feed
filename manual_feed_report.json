@@ -29,5 +29,5 @@
     "missing_category_refs": 0,
     "missing_required_fields": 0
   },
-  "note": "One-time manually assembled snapshot. No API auto-refresh. Products without a captured current row may retain previous XML quantity/price when prior quantity was at least 5; inspect report before Prom import."
+  "note": "One-time manual snapshot only; no automatic API refresh. Every included product has a manually captured Lubny stock value and Lubny+in-transit >= 5; products without a current stock row were excluded. Where a current discounted price was not present in the scrape, the supplier regular price was used as fallback (see counts.regular_fallback). Products without a confirmed image or mapped category were excluded. Review fallback-priced products against active promotions before importing to Prom."
 }
