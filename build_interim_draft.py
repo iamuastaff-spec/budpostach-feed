@@ -32,7 +32,7 @@ PARENT_GROUPS=[
  ]),
  ("bp-parent-klining","Клінінг",[
   "121250","151401","151403","151405","151407","151409","151413","151415",
-  "151418","151419","151420","151602","151605","151607","154007","154008",
+  "151406","151418","151419","151420","151602","151605","151607","154007","154008",
   "154010","154103"
  ]),
 ]
@@ -93,7 +93,12 @@ def main():
         if m:
             source_by_code[m.group(1)]=row
 
-    # Rebuild the exact portal category structure: 3 parents + all 63 portal subcategories.
+    # Portal category 151406 is used by six existing products but missing from the old category table.
+    inferred_category_labels=[]
+    if "151406" not in original_categories:
+        original_categories["151406"]="Рукавички господарські"
+        inferred_category_labels.append("151406")
+    # Rebuild the exact portal category structure: 3 parents + all source categories used by products.
     missing_categories=sorted(set(original_categories)-set(PORTAL_TO_SUB))
     extra_categories=sorted(set(PORTAL_TO_SUB)-set(original_categories))
     if missing_categories or extra_categories:
@@ -266,6 +271,7 @@ def main():
       "category_subgroups":total_subgroups,
       "category_parent_names":[g[1] for g in PARENT_GROUPS],
       "category_nodes_total":len(output_categories),
+      "inferred_category_labels":inferred_category_labels,
       "mapped_source_category_ids":len(PORTAL_TO_SUB),
       "unmapped_source_categories":[{"portal_id":k,"name":v} for k,v in original_categories.items() if k not in PORTAL_TO_SUB],
       "items_with_image_field":images,
