@@ -18,49 +18,32 @@ OUT_XML=OUT_DIR/"budpostach_interim_NOT_READY.xml"
 OUT_REPORT=OUT_DIR/"budpostach_interim_report.json"
 OUT_README=OUT_DIR/"README_NOT_READY.txt"
 
-# 3 parent groups and exactly 26 general subgroups.
-GROUPS=[
+# Three catalog parents; preserve every portal subcategory 1:1.
+PARENT_GROUPS=[
  ("bp-parent-posud","Посуд",[
-  ("bp-sub-01","Посуд для сервірування",["152201","152202","152206","152207"]),
-  ("bp-sub-02","Чашки і кружки",["152103"]),
-  ("bp-sub-03","Келихи та фужери",["152108"]),
-  ("bp-sub-04","Графини, глечики та питні набори",["152102"]),
-  ("bp-sub-05","Заварювальні чайники та френч-преси",["152208"]),
-  ("bp-sub-06","Турки та кавоварки",["6300406","15020801"]),
-  ("bp-sub-07","Пляшки для напоїв і води",["152221"]),
-  ("bp-sub-08","Каструлі, сковорідки та чайники",["15230304","15230305","15230307","15230316","15230319"]),
-  ("bp-sub-09","Кришки та ручки для посуду",["15230302"]),
-  ("bp-sub-10","Ножі, ножиці та столові прибори",["152301","15230410","15230412","15021102"]),
-  ("bp-sub-11","Кухонне приладдя",["15230413","15230416","15230422"]),
-  ("bp-sub-12","Форми для випічки та запікання",["15230414"]),
-  ("bp-sub-13","Кухонні аксесуари",["152904","15230403","15230406","15230415","15230420","15230423","15230455"]),
-  ("bp-sub-14","Контейнери для зберігання",["150204"]),
-  ("bp-sub-15","Гриль, барбекю, кошики та вази",["1506","152302","1708","172805"]),
+  "1506","1708","150204","152102","152103","152108","152201","152202",
+  "152206","152207","152208","152221","152301","152302","152904","172805",
+  "6300406","15020801","15021102","15230302","15230304","15230305","15230307",
+  "15230316","15230319","15230403","15230406","15230410","15230412","15230413",
+  "15230414","15230415","15230416","15230420","15230422","15230423","15230455"
  ]),
  ("bp-parent-tekstyl","Текстиль",[
-  ("bp-sub-16","Кухонний і столовий текстиль",["40303","40505","4050705"]),
-  ("bp-sub-17","Рушники",["40305","40502"]),
-  ("bp-sub-18","Пледи, ковдри та подушки",["40501","40602","40603"]),
+  "40303","40305","40501","40502","40505","40602","40603","4050705"
  ]),
  ("bp-parent-klining","Клінінг",[
-  ("bp-sub-19","Щітки та скребки",["121250","151405","151605"]),
-  ("bp-sub-20","Серветки та ганчірки",["151403"]),
-  ("bp-sub-21","Губки та мочалки",["151409","154007"]),
-  ("bp-sub-22","Швабри, віники та совки",["151401","151418","151419","151420"]),
-  ("bp-sub-23","Відра та тази",["151407","151413"]),
-  ("bp-sub-24","Ванна й туалет",["154008","154010"]),
-  ("bp-sub-25","Дозатори та ємності",["151415","154103"]),
-  ("bp-sub-26","Прання й прасування",["151602","151607"]),
+  "121250","151401","151403","151405","151407","151409","151413","151415",
+  "151418","151419","151420","151602","151605","151607","154007","154008",
+  "154010","154103"
  ]),
 ]
-
 PORTAL_TO_SUB={}
-SUB_INFO={}
-for parent_id,parent_name,subs in GROUPS:
-    for sub_id,sub_name,portal_ids in subs:
-        SUB_INFO[sub_id]=(parent_id,sub_name,parent_name)
-        for pid in portal_ids:
-            PORTAL_TO_SUB[pid]=sub_id
+PARENT_BY_PORTAL={}
+for parent_id,parent_name,portal_ids in PARENT_GROUPS:
+    for pid in portal_ids:
+        if pid in PORTAL_TO_SUB:
+            raise ValueError(f"Portal category {pid} assigned more than once.")
+        PORTAL_TO_SUB[pid]="bp-"+pid
+        PARENT_BY_PORTAL[pid]=parent_id
 
 def clean_money(v):
     s=str(v or "").strip().replace("\u00a0","").replace(" ","").replace(",",".")
@@ -110,18 +93,20 @@ def main():
         if m:
             source_by_code[m.group(1)]=row
 
-    # Rebuild a clear hierarchy without discarding the source category ID.
+    # Rebuild the exact portal category structure: 3 parents + all 63 portal subcategories.
+    missing_categories=sorted(set(original_categories)-set(PORTAL_TO_SUB))
+    extra_categories=sorted(set(PORTAL_TO_SUB)-set(original_categories))
+    if missing_categories or extra_categories:
+        raise ValueError(f"Category map does not match source catalogue: missing={missing_categories}; extra={extra_categories}")
     for child in list(categories_parent):
         categories_parent.remove(child)
-    for parent_id,parent_name,subs in GROUPS:
+    for parent_id,parent_name,portal_ids in PARENT_GROUPS:
         parent=ET.SubElement(categories_parent,"category",{"id":parent_id})
         parent.text=parent_name
-        for sub_id,sub_name,portal_ids in subs:
-            attrs={"id":sub_id,"parentId":parent_id}
-            if portal_ids:
-                attrs["portal_ids"]=",".join(portal_ids)
+        for portal_id in portal_ids:
+            attrs={"id":PORTAL_TO_SUB[portal_id],"parentId":parent_id,"portal_id":portal_id}
             sub=ET.SubElement(categories_parent,"category",attrs)
-            sub.text=sub_name
+            sub.text=original_categories[portal_id]
 
     kept=[]
     excluded=[]
@@ -133,11 +118,13 @@ def main():
     stock_conflicts=[]
     items_by_source={}
 
-    # Remove item records that do not meet the combined Lubny + in-transit threshold.
+    # Keep every item with physical Lubny stock >=5 OR any quantity in transit.
+    # Prom quantity is the sum of Lubny stock and in-transit units.
     for item in xml_items:
         product_code=(item.get("id") or "").replace("BP-","",1)
         source_rows=combined.get(product_code,[])
         existing_stock=int(field(item,"quantity_in_stock") or 0)
+
         if source_rows:
             physical_values=[int(r.get("stock",0) or 0) for r in source_rows]
             transit_values=[int(r.get("transit",0) or 0) for r in source_rows]
@@ -150,41 +137,52 @@ def main():
             physical=existing_stock
             in_transit=0
             fallback_stock+=1
+
         total=physical+in_transit
-        if total<5:
-            excluded.append({"code":product_code,"name":field(item,"name"),"vendor_code":field(item,"vendorCode"),"portal_category_id":field(item,"portal_category_id"),"lubny_stock":physical,"in_transit":in_transit,"total":total})
-            items_parent.remove(item)
-            continue
-
         portal_id=field(item,"portal_category_id")
-        sub_id=PORTAL_TO_SUB.get(portal_id)
-        if not sub_id:
-            # Do not silently discard. Keep it under a generic kitchen group and flag it.
-            sub_id="bp-sub-13"
-        cat_el=item.find("categoryId")
-        if cat_el is None:
-            cat_el=ET.SubElement(item,"categoryId")
-        cat_el.text=sub_id
+        child_id=PORTAL_TO_SUB.get(portal_id)
+        if not child_id:
+            raise ValueError(f"Product {product_code} has unmapped portal category {portal_id!r}.")
 
-        qty=item.find("quantity_in_stock")
-        if qty is None:
-            qty=ET.SubElement(item,"quantity_in_stock")
-        # Prom quantity represents operational availability, while the threshold is checked above.
-        qty.text="100"
-        avail=item.find("available")
-        if avail is None:
-            avail=ET.SubElement(item,"available")
-        avail.text="true"
-
-        # Use supplier's captured regular/list price, never the former +46% calculation.
-        # Promotional/sale prices were not captured in these extracts and remain unverified.
         candidate_prices=[]
         for r in source_rows:
             p=clean_money(r.get("price"))
             if p is not None and p>0:
                 candidate_prices.append((r.get("runId",""),p))
+
+        # Exclude low Lubny stock only when nothing is on the way.
+        if physical<5 and in_transit==0:
+            excluded.append({
+                "code":product_code,"name":field(item,"name"),
+                "vendor_code":field(item,"vendorCode"),"portal_category_id":portal_id,
+                "lubny_stock":physical,"in_transit":in_transit,"total":total,
+                "regular_price_captured":bool(candidate_prices)
+            })
+            items_parent.remove(item)
+            continue
+
+        cat_el=item.find("categoryId")
+        if cat_el is None:
+            cat_el=ET.SubElement(item,"categoryId")
+        cat_el.text=child_id
+
+        qty=item.find("quantity_in_stock")
+        if qty is None:
+            qty=ET.SubElement(item,"quantity_in_stock")
+        qty.text=str(total)
+
+        # Keep explicit diagnostic quantities in this draft for audit.
+        for tag,value in (("draft_lubny_stock",physical),("draft_in_transit",in_transit)):
+            node=item.find(tag)
+            if node is None:
+                node=ET.SubElement(item,tag)
+            node.text=str(value)
+
+        avail=item.find("available")
+        if avail is None:
+            avail=ET.SubElement(item,"available")
+
         if candidate_prices:
-            # Rows from the transit-filtered pass are later in the merged list; prefer the last value.
             chosen=candidate_prices[-1][1]
             distinct=sorted({str(p) for _,p in candidate_prices})
             if len(distinct)>1:
@@ -193,18 +191,43 @@ def main():
             if price_el is None:
                 price_el=ET.SubElement(item,"priceuah")
             price_el.text=f"{chosen:.2f}"
+            price_status="regular_price_verified"
+            avail.text="true"
             updated_prices+=1
         else:
+            # Do not leave the old +46% price in a file that could be mistaken for final.
+            price_el=item.find("priceuah")
+            if price_el is None:
+                price_el=ET.SubElement(item,"priceuah")
+            price_el.text=""
+            price_status="regular_price_pending"
+            avail.text="false"
             unverified_prices+=1
 
-        kept.append({"code":product_code,"name":field(item,"name"),"vendor_code":field(item,"vendorCode"),"portal_category_id":portal_id,
-                     "lubny_stock":physical,"in_transit":in_transit,"total":total,
-                     "supplier_regular_price_captured":bool(candidate_prices),
-                     "promo_price_verified":False,"image_url":field(item,"image")})
+        status_el=item.find("draft_price_status")
+        if status_el is None:
+            status_el=ET.SubElement(item,"draft_price_status")
+        status_el.text=price_status
+
+        # Never send promotions or old crossed-out-price fields.
+        promotion_tags_removed=0
+        for tag in ("oldprice","old_price","price_old","sale_price","discount_price","promo_price"):
+            for node in list(item.findall(tag)):
+                item.remove(node)
+                promotion_tags_removed+=1
+
+        kept.append({
+            "code":product_code,"name":field(item,"name"),"vendor_code":field(item,"vendorCode"),
+            "portal_category_id":portal_id,"category_id":child_id,
+            "lubny_stock":physical,"in_transit":in_transit,"total":total,
+            "supplier_regular_price_captured":bool(candidate_prices),
+            "promo_price_verified":False,"price_status":price_status,
+            "image_url":field(item,"image")
+        })
         items_by_source[product_code]=item
 
     # Add an explicit machine-readable marker inside XML: this file must not be imported yet.
-    root.insert(0,ET.Comment(" WORKING DRAFT — NOT READY FOR PROM IMPORT. Promo prices, complete catalog coverage and every image URL still require verification. "))
+    root.insert(0,ET.Comment(" WORKING DRAFT — NOT READY FOR PROM IMPORT. Quantity = Lubny + in-transit. Products with unverified regular price are unavailable with blank price. No promotions are transmitted. "))
 
     OUT_DIR.mkdir(parents=True,exist_ok=True)
     ET.indent(tree,space="  ")
@@ -218,25 +241,30 @@ def main():
     descriptions=sum(bool(field(x,"description")) for x in output_items)
     skus=sum(bool(field(x,"vendorCode")) for x in output_items)
     prices=sum(bool(field(x,"priceuah")) for x in output_items)
-    total_groups=len(GROUPS)
-    total_subgroups=sum(len(g[2]) for g in GROUPS)
+    total_groups=len(PARENT_GROUPS)
+    total_subgroups=len(PORTAL_TO_SUB)
     report={
       "status":"NOT_READY_FOR_PROM_IMPORT",
       "source_file":"docs/budpostach.xml (main branch snapshot)",
       "input_xml_items":len(xml_items),
       "output_xml_items":len(output_items),
-      "removed_below_5_lubny_plus_transit":len(excluded),
+      "removed_low_lubny_stock_without_transit":len(excluded),
+      "retained_because_in_transit_positive":sum(1 for x in kept if x["lubny_stock"]<5 and x["in_transit"]>0),
+      "quantity_rule":"quantity_in_stock = Lubny physical stock + in-transit; keep if Lubny stock >=5 OR in-transit >0; remove only if Lubny stock <5 and in-transit = 0",
       "stock_source_confirmed_rows":verified_stock,
       "stock_fallback_rows_unverified":fallback_stock,
-      "stock_rule":"Lubny stock + captured in-transit >= 5; quantity_in_stock in this draft set to 100",
+      "stock_rule":"Keep if Lubny stock >=5 OR in-transit >0; Prom quantity equals their sum.",
       "supplier_regular_prices_updated_1_to_1":updated_prices,
       "prices_left_unverified":unverified_prices,
       "price_conflict_codes":len(price_conflicts),
       "stock_conflict_codes":len(stock_conflicts),
       "sale_prices_verified":False,
+      "promotions_transmitted":0,
       "oldprice_fields_added":0,
+      "items_marked_unavailable_due_to_missing_regular_price":unverified_prices,
       "category_parents":total_groups,
       "category_subgroups":total_subgroups,
+      "category_parent_names":[g[1] for g in PARENT_GROUPS],
       "category_nodes_total":len(output_categories),
       "mapped_source_category_ids":len(PORTAL_TO_SUB),
       "unmapped_source_categories":[{"portal_id":k,"name":v} for k,v in original_categories.items() if k not in PORTAL_TO_SUB],
@@ -244,6 +272,8 @@ def main():
       "items_with_description":descriptions,
       "items_with_vendor_code":skus,
       "items_with_price_field":prices,
+      "items_with_empty_price":len(output_items)-prices,
+      "items_available":sum(field(x,"available")=="true" for x in output_items),
       "image_urls_http_checked":False,
       "new_scraped_codes_not_in_existing_xml":len(set(combined)-set(source_by_code)),
       "new_scraped_codes_missing_from_feed":[{"code":code,"name":next((r.get("name","") for r in combined[code] if r.get("name")),""),"category":next((r.get("category","") for r in combined[code] if r.get("category")),""),"regular_price":next((r.get("price","") for r in reversed(combined[code]) if r.get("price")),""),"lubny_stock":max((int(r.get("stock",0) or 0) for r in combined[code]),default=0),"in_transit":max((int(r.get("transit",0) or 0) for r in combined[code]),default=0)} for code in sorted(set(combined)-set(source_by_code))],
@@ -254,37 +284,39 @@ def main():
       "retained_stock_audit":kept,
       "notes":[
         "This is an intermediate working file, not suitable for Prom import.",
-        "The saved extracts contain regular/list prices; exact promotional prices and crossed-out oldprice pairs were not captured.",
+        "Captured supplier prices are regular/list prices (the crossed-out old price where a sale was displayed); no promotional price or oldprice field is transmitted.",
+        "For 403 items the correct regular price has not yet been captured: price is blank and available=false so the old +46% value is not carried forward.",
+        "For 440 rows stock is still fallback from the previous XML snapshot; in-transit values for those rows have not been verified.",
         "All image fields and descriptions exist in the source XML, but image URL availability has not been tested.",
-        "The source extracts cover only a portion of the catalogue; unmatched source XML rows retain previous stock values and are flagged as fallback.",
-        "Products found in scrapes but absent from the existing XML were not added because their complete Prom mapping was not independently verified."
+        "The source extracts cover only a portion of the catalogue; 457 scraped codes absent from the current XML are listed but not added because the complete Prom item mapping has not been independently verified."
       ]
     }
     OUT_REPORT.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     with OUT_DIR.joinpath("review_queue.csv").open("w",encoding="utf-8-sig",newline="") as stream:
-        writer=csv.DictWriter(stream,fieldnames=["code1C","vendorCode","name","status","lubny_stock","in_transit","total","supplier_regular_price_captured","promo_price_verified","portal_category_id","category","image_url"])
+        writer=csv.DictWriter(stream,fieldnames=["code1C","vendorCode","name","status","lubny_stock","in_transit","quantity_in_stock","supplier_regular_price_captured","price_status","promo_price_transmitted","portal_category_id","category","image_url"])
         writer.writeheader()
         for row in kept:
-            writer.writerow({"code1C":row.get("code"),"vendorCode":row.get("vendor_code"),"name":row.get("name"),"status":"retained; stock from scrape" if row.get("code") in combined else "retained; stock fallback from old XML","lubny_stock":row.get("lubny_stock"),"in_transit":row.get("in_transit"),"total":row.get("total"),"supplier_regular_price_captured":row.get("supplier_regular_price_captured"),"promo_price_verified":False,"portal_category_id":row.get("portal_category_id"),"image_url":row.get("image_url")})
+            writer.writerow({"code1C":row.get("code"),"vendorCode":row.get("vendor_code"),"name":row.get("name"),"status":"retained; price verified" if row.get("supplier_regular_price_captured") else "retained; regular price pending; unavailable","lubny_stock":row.get("lubny_stock"),"in_transit":row.get("in_transit"),"quantity_in_stock":row.get("total"),"supplier_regular_price_captured":row.get("supplier_regular_price_captured"),"price_status":row.get("price_status"),"promo_price_transmitted":False,"portal_category_id":row.get("portal_category_id"),"image_url":row.get("image_url")})
         for row in excluded:
-            writer.writerow({"code1C":row.get("code"),"vendorCode":row.get("vendor_code"),"name":row.get("name"),"status":"excluded: combined stock below 5","lubny_stock":row.get("lubny_stock"),"in_transit":row.get("in_transit"),"total":row.get("total"),"supplier_regular_price_captured":False,"promo_price_verified":False,"portal_category_id":row.get("portal_category_id")})
+            writer.writerow({"code1C":row.get("code"),"vendorCode":row.get("vendor_code"),"name":row.get("name"),"status":"excluded: Lubny stock <5 and in-transit =0","lubny_stock":row.get("lubny_stock"),"in_transit":row.get("in_transit"),"quantity_in_stock":row.get("total"),"supplier_regular_price_captured":row.get("regular_price_captured"),"price_status":"not_needed","promo_price_transmitted":False,"portal_category_id":row.get("portal_category_id")})
         for row in report["new_scraped_codes_missing_from_feed"]:
-            writer.writerow({"code1C":row.get("code"),"name":row.get("name"),"status":"newly scraped; absent from current XML; mapping needed","lubny_stock":row.get("lubny_stock"),"in_transit":row.get("in_transit"),"total":row.get("lubny_stock",0)+row.get("in_transit",0),"supplier_regular_price_captured":bool(row.get("regular_price")),"promo_price_verified":False,"category":row.get("category")})
+            writer.writerow({"code1C":row.get("code"),"name":row.get("name"),"status":"newly scraped; absent from current XML; mapping needed","lubny_stock":row.get("lubny_stock"),"in_transit":row.get("in_transit"),"quantity_in_stock":row.get("lubny_stock",0)+row.get("in_transit",0),"supplier_regular_price_captured":bool(row.get("regular_price")),"price_status":"regular_price_captured_but_product_mapping_pending","promo_price_transmitted":False,"category":row.get("category")})
     OUT_README.write_text(
       "БУДПОСТАЧ — ПРОМІЖНИЙ XML-ФІД\n"
       "СТАТУС: НЕ ГОТОВИЙ ДО ІМПОРТУ В PROM\n\n"
       "Що зроблено:\n"
-      "- прибрано товари, що не проходять поріг Лубни + В дорозі >= 5;\n"
-      "- для товарів, що залишилися, quantity_in_stock встановлено 100;\n"
-      "- для зібраних позицій ціни замінено на зафіксовану звичайну ціну постачальника;\n"
-      "- створено 3 батьківські групи та 26 підгруп;\n"
-      "- збережено наявні артикули, назви, фото-посилання та описи.\n\n"
+      "- товар виключається лише якщо залишок у Лубнах менше 5 і товару немає в дорозі;\n"
+      "- quantity_in_stock = залишок у Лубнах + кількість у дорозі;\n"
+      "- використовується звичайна роздрібна ціна постачальника; якщо є знижка — береться закреслена стара ціна;\n"
+      "- акційні ціни та oldprice не передаються;\n"
+      "- структура категорій: 3 батьківські групи та всі 63 підкатегорії джерельного каталогу 1:1;\n"
+      "- позиції без перевіреної звичайної ціни мають порожню ціну та available=false.\n\n"
       "Що ще не готово:\n"
-      "- не зібрано акційні ціни та старі перекреслені ціни;\n"
+      "- для частини позицій звичайну ціну ще треба зібрати;\n"
+      "- залишки та «В дорозі» для частини позицій ще не підтверджені свіжим витягом;\n"
+      "- 457 нових кодів із витягів ще не додані до XML, потрібне повне зіставлення ID/артикулу/категорії;\n"
       "- не перевірено фактичну доступність кожного фото;\n"
-      "- залишки для частини товарів взяті зі старого XML, а не з нового витягу;\n"
-      "- товари з нових витягів, яких не було в старому XML, не додані;\n"
-      "- потрібна фінальна перевірка сумісності структури XML з імпортом Prom.\n\n"
+      "- потрібна фінальна перевірка імпорту Prom.\n\n"
       "Не імпортуйте цей файл у Prom до завершення перевірок.\n",
       encoding="utf-8"
     )
