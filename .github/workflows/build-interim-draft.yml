@@ -1,0 +1,29 @@
+name: Build Budpostach intermediate draft (not ready)
+on:
+  push:
+    branches:
+      - audit/catalog-schema-20261224
+    paths:
+      - build_interim_draft.py
+      - docs/budpostach.xml
+      - work_data/**
+      - .github/workflows/build-interim-draft.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build draft XML and validation report
+        run: python build_interim_draft.py
+      - name: Upload draft only
+        uses: actions/upload-artifact@v4
+        with:
+          name: budpostach-interim-not-ready
+          path: draft/
+          retention-days: 14
