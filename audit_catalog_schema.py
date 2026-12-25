@@ -1,36 +1,78 @@
 #!/usr/bin/env python3
-import json, os
+"""Read-only, redacted inspection of Budpostach's authenticated catalog feed."""
+import json
+import os
 from urllib.request import Request, urlopen
 
-url=os.environ.get("BUDPOSTACH_CATALOG_URL","").strip()
+url = os.environ.get("BUDPOSTACH_CATALOG_URL", "").strip()
 if not url.startswith("https://"):
-    raise SystemExit("Catalog secret is missing or is not HTTPS.")
-req=Request(url,headers={"User-Agent":"Budpostach-Schema-Audit/1.0","Accept":"application/json"})
-with urlopen(req,timeout=90) as response:
-    payload=json.loads(response.read().decode("utf-8-sig"))
-if payload.get("ok") is not True or not isinstance(payload.get("cat"),dict):
-    raise SystemExit("Catalog response is not valid.")
-cat=payload["cat"]
-products=cat.get("D") or []
-cities=cat.get("RG") or []
-print("CATALOG_TOP_KEYS:", sorted(cat.keys()))
-print("PRODUCT_COUNT:",len(products))
-print("CITY_LIST:",json.dumps(cities,ensure_ascii=False))
-if not products:
-    raise SystemExit("Catalog has no products.")
-for index, product in enumerate(products[:8]):
-    print(f"PRODUCT_{index}_KEYS:", sorted(product.keys()))
-    compact={}
-    for key,value in product.items():
-        if isinstance(value,(str,int,float,bool)) or value is None:
-            compact[key]=value
-        elif isinstance(value,list):
-            compact[key]={"type":"list","len":len(value),"sample":value[:12]}
-        elif isinstance(value,dict):
-            compact[key]={"type":"dict","keys":sorted(value.keys())[:20]}
+    raise SystemExit("SECRET_STATUS: BUDPOSTACH_CATALOG_URL is missing or is not HTTPS.")
+
+request = Request(url, headers={
+    "User-Agent": "Budpostach-Schema-Audit/1.0",
+    "Accept": "application/json",
+})
+try:
+    with urlopen(request, timeout=90) as response:
+        payload = json.loads(response.read().decode("utf-8-sig"))
+except Exception as exc:
+    # Never print the URL or exception text: the URL contains a private access key.
+    raise SystemExit(f"CATALOG_FETCH_FAILED: {type(exc).__name__}")
+
+if not isinstance(payload, dict) or payload.get("ok") is not True:
+    safe_keys = sorted(k for k in payload.keys() if not any(t in k.lower() for t in ("key","token","secret","auth"))) if isinstance(payload, dict) else []
+    raise SystemExit("CATALOG_RESPONSE_INVALID; safe_top_keys=" + json.dumps(safe_keys))
+
+cat = payload.get("cat")
+if not isinstance(cat, dict):
+    raise SystemExit("CATALOG_RESPONSE_HAS_NO_CAT_OBJECT")
+
+products = cat.get("D") or []
+cities = cat.get("RG") or []
+print("SECRET_STATUS: PRESENT_AND_VALID")
+print("CATALOG_TOP_KEYS:", json.dumps(sorted(k for k in cat if not any(t in k.lower() for t in ("key","token","secret","auth"))), ensure_ascii=False))
+print("PRODUCT_COUNT:", len(products))
+print("CITY_LIST:", json.dumps(cities, ensure_ascii=False))
+if not isinstance(products, list) or not products:
+    raise SystemExit("CATALOG_HAS_NO_PRODUCTS")
+
+all_keys = sorted({str(k) for p in products if isinstance(p, dict) for k in p
+                   if not any(t in str(k).lower() for t in ("key","token","secret","auth"))})
+print("ALL_PRODUCT_KEYS:", json.dumps(all_keys, ensure_ascii=False))
+
+def safe_product(p):
+    out = {}
+    for key, value in p.items():
+        if any(t in str(key).lower() for t in ("key","token","secret","auth","password","cookie")):
+            continue
+        if isinstance(value, (str, int, float, bool)) or value is None:
+            out[key] = value
+        elif isinstance(value, list):
+            out[key] = {"type": "list", "len": len(value), "sample": value[:16]}
+        elif isinstance(value, dict):
+            out[key] = {"type": "dict", "keys": sorted(value.keys())[:30]}
         else:
-            compact[key]={"type":type(value).__name__}
-    print(f"PRODUCT_{index}_SAMPLE:",json.dumps(compact,ensure_ascii=False,sort_keys=True))
-# Detect keys that appear only on some product objects.
-all_keys=sorted({key for p in products if isinstance(p,dict) for key in p})
-print("ALL_PRODUCT_KEYS:",all_keys)
+            out[key] = {"type": type(value).__name__}
+    return out
+
+# Find representative rows by supplier code1C where possible.
+wanted = {"126336", "142540", "138080", "147981", "163074", "104157", "122628"}
+found = set()
+for product in products:
+    if not isinstance(product, dict):
+        continue
+    identifiers = {str(product.get(k, "")).strip() for k in ("a", "id", "code1C", "code", "sku", "i")}
+    hit = identifiers & wanted
+    if hit:
+        for code in sorted(hit):
+            if code in wanted and code not in found:
+                print("SAMPLE_PRODUCT_FOR_CODE_" + code + ":", json.dumps(safe_product(product), ensure_ascii=False, sort_keys=True))
+                found.add(code)
+    if found == wanted:
+        break
+print("MATCHED_SAMPLE_CODES:", json.dumps(sorted(found), ensure_ascii=False))
+# Print safe key/value shape of first 3 rows as fallback.
+for index, product in enumerate(p for p in products if isinstance(p, dict)):
+    if index >= 3:
+        break
+    print(f"PRODUCT_SAMPLE_{index}:", json.dumps(safe_product(product), ensure_ascii=False, sort_keys=True))
