@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Create a non-publishable intermediate Budpostach XML from saved read-only extracts."""
 from __future__ import annotations
+import csv
 import json
 import re
 import xml.etree.ElementTree as ET
@@ -151,7 +152,7 @@ def main():
             fallback_stock+=1
         total=physical+in_transit
         if total<5:
-            excluded.append({"code":product_code,"lubny_stock":physical,"in_transit":in_transit,"total":total})
+            excluded.append({"code":product_code,"name":field(item,"name"),"vendor_code":field(item,"vendorCode"),"portal_category_id":field(item,"portal_category_id"),"lubny_stock":physical,"in_transit":in_transit,"total":total})
             items_parent.remove(item)
             continue
 
@@ -196,9 +197,10 @@ def main():
         else:
             unverified_prices+=1
 
-        kept.append({"code":product_code,"lubny_stock":physical,"in_transit":in_transit,"total":total,
+        kept.append({"code":product_code,"name":field(item,"name"),"vendor_code":field(item,"vendorCode"),"portal_category_id":portal_id,
+                     "lubny_stock":physical,"in_transit":in_transit,"total":total,
                      "supplier_regular_price_captured":bool(candidate_prices),
-                     "promo_price_verified":False})
+                     "promo_price_verified":False,"image_url":field(item,"image")})
         items_by_source[product_code]=item
 
     # Add an explicit machine-readable marker inside XML: this file must not be imported yet.
@@ -244,7 +246,9 @@ def main():
       "items_with_price_field":prices,
       "image_urls_http_checked":False,
       "new_scraped_codes_not_in_existing_xml":len(set(combined)-set(source_by_code)),
+      "new_scraped_codes_missing_from_feed":[{"code":code,"name":next((r.get("name","") for r in combined[code] if r.get("name")),""),"category":next((r.get("category","") for r in combined[code] if r.get("category")),""),"regular_price":next((r.get("price","") for r in reversed(combined[code]) if r.get("price")),""),"lubny_stock":max((int(r.get("stock",0) or 0) for r in combined[code]),default=0),"in_transit":max((int(r.get("transit",0) or 0) for r in combined[code]),default=0)} for code in sorted(set(combined)-set(source_by_code))],
       "excluded_examples":excluded[:100],
+      "all_excluded_products":excluded,
       "price_conflicts":price_conflicts[:100],
       "stock_conflicts":stock_conflicts[:100],
       "retained_stock_audit":kept,
@@ -257,6 +261,15 @@ def main():
       ]
     }
     OUT_REPORT.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
+    with OUT_DIR.joinpath("review_queue.csv").open("w",encoding="utf-8-sig",newline="") as stream:
+        writer=csv.DictWriter(stream,fieldnames=["code1C","vendorCode","name","status","lubny_stock","in_transit","total","supplier_regular_price_captured","promo_price_verified","portal_category_id","category","image_url"])
+        writer.writeheader()
+        for row in kept:
+            writer.writerow({"code1C":row.get("code"),"vendorCode":row.get("vendor_code"),"name":row.get("name"),"status":"retained; stock from scrape" if row.get("code") in combined else "retained; stock fallback from old XML","lubny_stock":row.get("lubny_stock"),"in_transit":row.get("in_transit"),"total":row.get("total"),"supplier_regular_price_captured":row.get("supplier_regular_price_captured"),"promo_price_verified":False,"portal_category_id":row.get("portal_category_id"),"image_url":row.get("image_url")})
+        for row in excluded:
+            writer.writerow({"code1C":row.get("code"),"vendorCode":row.get("vendor_code"),"name":row.get("name"),"status":"excluded: combined stock below 5","lubny_stock":row.get("lubny_stock"),"in_transit":row.get("in_transit"),"total":row.get("total"),"supplier_regular_price_captured":False,"promo_price_verified":False,"portal_category_id":row.get("portal_category_id")})
+        for row in report["new_scraped_codes_missing_from_feed"]:
+            writer.writerow({"code1C":row.get("code"),"name":row.get("name"),"status":"newly scraped; absent from current XML; mapping needed","lubny_stock":row.get("lubny_stock"),"in_transit":row.get("in_transit"),"total":row.get("lubny_stock",0)+row.get("in_transit",0),"supplier_regular_price_captured":bool(row.get("regular_price")),"promo_price_verified":False,"category":row.get("category")})
     OUT_README.write_text(
       "БУДПОСТАЧ — ПРОМІЖНИЙ XML-ФІД\n"
       "СТАТУС: НЕ ГОТОВИЙ ДО ІМПОРТУ В PROM\n\n"
