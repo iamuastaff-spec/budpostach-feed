@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only, redacted inspection of Budpostach's authenticated catalog feed."""
+"""Read-only, redacted inspection of Budpostach's authenticated catalog feed. Recheck after secret update."""
 import json
 import os
 from urllib.request import Request, urlopen
