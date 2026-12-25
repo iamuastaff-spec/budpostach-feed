@@ -23,7 +23,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Inspect catalog schema without exposing the secret URL
+      - name: Inspect catalog secret names without exposing values
         env:
           BUDPOSTACH_CATALOG_URL: ${{ secrets.BUDPOSTACH_CATALOG_URL }}
+          POSTGRES_CATALOG_URL: ${{ secrets.POSTGRES_CATALOG_URL }}
         run: python audit_catalog_schema.py
