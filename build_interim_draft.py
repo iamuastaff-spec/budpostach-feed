@@ -279,3 +279,5 @@ def main():
 
 if __name__=="__main__":
     main()
+
+# Build attempt marker: isolated draft only.
