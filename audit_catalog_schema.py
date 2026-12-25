@@ -4,9 +4,16 @@ import json
 import os
 from urllib.request import Request, urlopen
 
-url = os.environ.get("BUDPOSTACH_CATALOG_URL", "").strip()
-if not url.startswith("https://"):
-    raise SystemExit("SECRET_STATUS: BUDPOSTACH_CATALOG_URL is missing or is not HTTPS.")
+budpostach_url = os.environ.get("BUDPOSTACH_CATALOG_URL", "").strip()
+postgres_url = os.environ.get("POSTGRES_CATALOG_URL", "").strip()
+if budpostach_url.startswith("https://"):
+    url = budpostach_url
+    print("SECRET_STATUS: BUDPOSTACH_CATALOG_URL is present")
+elif postgres_url.startswith("https://"):
+    url = postgres_url
+    print("SECRET_STATUS: POSTGRES_CATALOG_URL is present; expected BUDPOSTACH_CATALOG_URL is absent")
+else:
+    raise SystemExit("SECRET_STATUS: neither expected catalog secret name is present as an HTTPS URL.")
 
 request = Request(url, headers={
     "User-Agent": "Budpostach-Schema-Audit/1.0",
