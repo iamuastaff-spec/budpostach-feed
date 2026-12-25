@@ -1,0 +1,1 @@
+Trigger a fresh draft artifact build using the updated interim draft script. No catalog data or production files changed.
