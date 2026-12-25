@@ -21,10 +21,29 @@ request = Request(url, headers={
 })
 try:
     with urlopen(request, timeout=90) as response:
-        payload = json.loads(response.read().decode("utf-8-sig"))
+        raw_body = response.read()
+        http_status = response.status
+        content_type = response.headers.get("Content-Type", "unknown").split(";")[0]
 except Exception as exc:
     # Never print the URL or exception text: the URL contains a private access key.
     raise SystemExit(f"CATALOG_FETCH_FAILED: {type(exc).__name__}")
+
+try:
+    payload = json.loads(raw_body.decode("utf-8-sig"))
+except Exception:
+    prefix = raw_body.lstrip()[:24].lower()
+    if not raw_body:
+        body_kind = "EMPTY"
+    elif prefix.startswith(b"<!doctype html") or prefix.startswith(b"<html"):
+        body_kind = "HTML_DOCUMENT"
+    elif prefix.startswith(b"<"):
+        body_kind = "XML_OR_HTML"
+    else:
+        body_kind = "NON_JSON_BODY"
+    raise SystemExit(
+        f"CATALOG_RESPONSE_FORMAT: {body_kind}; HTTP_STATUS={http_status}; "
+        f"CONTENT_TYPE={content_type}; BODY_BYTES={len(raw_body)}"
+    )
 
 if not isinstance(payload, dict) or payload.get("ok") is not True:
     safe_keys = sorted(k for k in payload.keys() if not any(t in k.lower() for t in ("key","token","secret","auth"))) if isinstance(payload, dict) else []
