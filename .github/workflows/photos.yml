@@ -1,0 +1,31 @@
+name: Publish Prom photos
+on:
+  push:
+    paths: [photos.py, .github/workflows/photos.yml, docs/budpostach.xml]
+    branches: [main]
+  schedule:
+    - cron: '47 */4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: budpostach-feed
+jobs:
+  photos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: |
+          if ! command -v mogrify; then
+            sudo apt-get update
+            sudo apt-get install -y imagemagick
+          fi
+          python3 photos.py
+          git add docs/photos docs/prom-photos.xml
+          git diff --cached --quiet && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Publish Budpostach photos and matching Prom feed'
+          git push
