@@ -23,8 +23,9 @@ jobs:
       - run: |
           npm install --no-save sharp@0.34.5
           base64 -d grid.b64 > grid.jpg
+          base64 -d flat.b64 > flat.jpg
           node square.cjs
-          git add docs/square docs/prom-square.xml
+          git add docs/premium docs/prom-square.xml
           git diff --cached --quiet && exit 0
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

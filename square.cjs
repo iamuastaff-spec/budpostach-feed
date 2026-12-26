@@ -1,5 +1,5 @@
 const sharp=require('sharp'),fs=require('fs')
-const src=process.env.SRC||'docs/photos',out='docs/square'
+const src=process.env.SRC||'docs/photos',out='docs/premium'
 fs.mkdirSync(out,{recursive:true})
 const scenes=[], shadows=new Map()
 function scene(c,id){
@@ -26,6 +26,23 @@ for(let i=0;i<N;i++)if(!a[i]){
  rgba[i*4+3]=255
  if(Math.min(p[j],p[j+1],p[j+2])<cutoff){l=Math.min(x,l);r=Math.max(x,r);t=Math.min(t,y);b=Math.max(b,y)}
 }
+// Keep enclosed highlights and remove isolated JPEG noise outside the silhouette.
+for(let i=0;i<N;i++)if(!a[i]){
+ let end=1;q[0]=i;a[i]=2
+ for(let k=0;k<end;k++){
+ let j=q[k]
+ for(let v of [j-1,j+1,j-w,j+w])if(a[v]===0){a[v]=2;q[end++]=v}
+ }
+ if(end<65)for(let k=0;k<end;k++){a[q[k]]=1;rgba[4*q[k]+3]=0}
+}
+for(let i=0;i<N;i++)if(a[i]===2){
+ let d=0
+ for(let v of [-w,w,-1,1])for(let k=1;k<=4;k++)if(a[i+k*v]===1){d+=5-k;break}
+ if(d){
+ let light=Math.min(p[i*3],p[i*3+1],p[i*3+2])
+ rgba[i*4+3]=255*Math.max(0,1-Math.min(1,d/4)*Math.min(1,Math.max(0,(light-(min>185?231:165))/(min>185?20:72))))
+ }
+}
 if(r<=l||b<=t)throw Error(name)
 l=Math.max(0,l-8);r=Math.min(599,r+8);t=Math.max(0,t-8);b=Math.min(599,b+8)
 let {data,info:{width:W,height:H}}=await sharp(rgba,{raw:{width:w,height:w,channels:4}}).extract({left:l,top:t,width:r-l+1,height:b-t+1}).resize(556,624,{fit:'inside'}).png().toBuffer({resolveWithObject:true})
@@ -34,6 +51,14 @@ let s=Buffer.from(`<svg width="800" height="800"><ellipse cx="404" cy="${bottom-
 let key=Math.round(W/25)+'/'+Math.round(bottom/10)
 if(!shadows.has(key))shadows.set(key,await sharp(s).blur(13).png().toBuffer())
 let shadow=shadows.get(key),bg=scenes[scene(cat,parseInt(name))][Math.floor(parseInt(name)/3)%2]
+let flat=(cat==='152202'&&H>W*.8)||['152201','152206','152301','15230410','15230412','4050705','15230414','15230422','15230413'].includes(cat)||cat==='15230304'&&H>W*1.09
+if(flat){
+ let surface=scenes[9+parseInt(name)%4][0]
+ let silhouette=await sharp(data).ensureAlpha().linear([0,0,0,0.42],[50,28,9,0]).png().toBuffer()
+ let shade=await sharp({create:{width:800,height:800,channels:4,background:'#0000'}}).composite([{input:silhouette,left:Math.round((800-W)/2)+7,top:Math.round((800-H)/2)+13}]).png().toBuffer()
+ shadow=await sharp(shade).blur(11).png().toBuffer()
+ bg=surface;bottom=Math.round((800+H)/2)
+}
 await sharp(bg).composite([{input:shadow},{input:data,left:Math.round((800-W)/2),top:bottom-H}]).jpeg({quality:90}).toFile(out+'/'+name)
 }
 async function main(){
@@ -46,6 +71,7 @@ async function main(){
  scenes[i].push(await img.jpeg({quality:95}).toBuffer())
  }
 }
+ for(let i=0;i<4;i++)scenes.push([await sharp('flat.jpg').extract({left:i%2*627+8,top:Math.floor(i/2)*627+8,width:609,height:609}).resize(800).jpeg({quality:95}).toBuffer()])
  let xml=fs.readFileSync('docs/prom-photos.xml','utf8'),base='https://iamuastaff-spec.github.io/budpostach-feed/'
  let names=[...new Set([...xml.matchAll(/<image>[^<]+\/photos\/(\d+\.jpg)<\/image>/g)].map(m=>m[1]))]
  if(!names.length)throw Error('missing photos')
@@ -54,7 +80,8 @@ async function main(){
  let m=item.match(/photos\/(\d+\.jpg)/)
  if(m)cats[m[1]]=item.match(/<categoryId>(\d+)/)[1]
  }
- for(let n of names)if(!fs.existsSync(out+'/'+n))await render(n,cats[n])
- fs.writeFileSync('docs/prom-square.xml',xml.replaceAll('<image>'+base+'photos/','<image>'+base+'square/'))
+ for(let n of names)if((!process.env.TEST||process.env.TEST.split(",").includes(n.split(".")[0]))&&!fs.existsSync(out+'/'+n))await render(n,cats[n])
+ let result=xml.replace(/<image>https:\/\/iamuastaff-spec\.github\.io\/budpostach-feed\/photos\/(\d+\.jpg)<\/image>/g,(_,file)=>'<image>'+base+'premium/'+file+'</image>\n      <image>https://budpostach.osadchyvitalia.workers.dev/e/'+file+'</image>')
+ if(!process.env.TEST)fs.writeFileSync('docs/prom-square.xml',result)
 }
 main()
