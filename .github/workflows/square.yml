@@ -22,11 +22,11 @@ jobs:
           node-version: 24
       - run: |
           npm install --no-save sharp@0.34.5
-          base64 -d kitchen.b64 > kitchen.jpg
+          base64 -d grid.b64 > grid.jpg
           node square.cjs
           git add docs/square docs/prom-square.xml
           git diff --cached --quiet && exit 0
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m 'Publish square kitchen photos and XML'
+          git commit -m 'Publish square grid photos and XML'
           git push
